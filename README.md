@@ -2,7 +2,7 @@
 
 An n8n workflow project for discovering and organizing remote job opportunities against a personal technical profile.
 
-**Status:** Portfolio project in development. The workflow export and end-to-end verification are not yet included in this repository.
+**Status:** Portfolio project in development. A sanitized importable workflow export is included; end-to-end verification and scheduled execution are still pending.
 
 ## The problem
 
@@ -66,13 +66,14 @@ A score of 60/100 is the current filtering threshold. A high score does not guar
 
 - `docs/architecture.md` — workflow architecture and design notes
 - `workflow/README.md` — export and safe-import guidance
+- `workflow/AI-Opportunity-Radar.json` — sanitized n8n workflow export
 - `screenshots/README.md` — planned demonstration screenshots
 
-The sanitized n8n workflow export will be added after the final workflow is verified and its credentials, IDs, private URLs, and personal data are removed.
+The published n8n workflow export has had credential bindings, private spreadsheet/chat identifiers, webhook identifiers, and instance metadata removed. You must configure your own credentials and IDs after import.
 
 ## Setup
 
-The complete importable workflow is not yet published. When it is added, setup will require:
+Import the JSON file in `workflow/AI-Opportunity-Radar.json`. After import, configure the following:
 
 1. An n8n instance.
 2. A Google Sheets document with the expected opportunity columns.
