@@ -1,0 +1,507 @@
+{
+  "name": "AI Opportunity Radar",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "263aaee0-b41f-40a9-9892-393adc84d9a0",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "url": "https://remoteok.com/api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "AI-Opportunity-Radar/1.0"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "e36fea0e-3e8f-4a62-863f-66f81866c38c",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst profile = {\n  country: 'Ethiopia',\n\n  skills: [\n    'n8n',\n    'workflow automation',\n    'ai automation',\n    'python',\n    'backend',\n    'api',\n    'webhook',\n    'javascript',\n    'machine learning',\n    'llm',\n    'gemini',\n    'docker',\n    'github',\n    'software engineering',\n    'rest api',\n  ],\n};\n\nconst input = $input.all();\nconst seen = new Set();\nconst output = [];\nconst unrecognizedJobs = [];\n\nconst stats = {\n  total: input.length,\n  missingRequiredData: 0,\n  invalidUrl: 0,\n  seniorTitle: 0,\n  irrelevantRole: 0,\n  duplicate: 0,\n  unrecognizedCategory: 0,\n  accepted: 0,\n};\n\nfunction clean(value) {\n  return String(value ?? '')\n    .replace(/<[^>]*>/g, ' ')\n    .replace(/&nbsp;/gi, ' ')\n    .replace(/&amp;/gi, '&')\n    .replace(/&quot;/gi, '\"')\n    .replace(/&#39;/gi, \"'\")\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\n// Match complete words and phrases.\nfunction containsTerm(text, term) {\n  const escaped = term\n    .toLowerCase()\n    .trim()\n    .replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')\n    .replace(/\\s+/g, '\\\\s+');\n\n  const pattern = new RegExp(\n    `(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`,\n    'i'\n  );\n\n  return pattern.test(text);\n}\n\n// 8. Location eligibility analysis.\n// Only explicit hiring restrictions or compatibility statements\n// should determine eligibility. General company descriptions\n// such as \"global team\" are not sufficient evidence.\n\nfunction detectLocationEligibility(location, description, country) {\n  const loc = clean(location);\n  const desc = clean(description);\n  const homeCountry = country.toLowerCase();\n\n  // Explicit geographic restrictions in the location field.\n  const restrictedLocationPattern =\n    /\\b(?:us only|usa only|u\\.s\\. only|united states only|canada only|uk only|united kingdom only|europe only|eu only|eea only|australia only|new zealand only)\\b/i;\n\n  if (restrictedLocationPattern.test(loc)) {\n    return 'likely_ineligible_location';\n  }\n\n  // Explicit geographic restrictions in the job description.\n  const restrictionPatterns = [\n    /\\b(?:all\\s+)?(?:candidates|applicants|employees)\\s+(?:must|required to|are required to|need to)\\s+be\\s+(?:physically\\s+)?(?:located|based|resident)\\s+in\\s+([a-z][a-z\\s,.-]{1,60})/i,\n\n    /\\b(?:candidates|applicants|employees)\\s+must\\s+(?:live|reside|be based)\\s+in\\s+([a-z][a-z\\s,.-]{1,60})/i,\n\n    /\\b(?:only\\s+)?(?:candidates|applicants)\\s+(?:from|located in|based in|residing in)\\s+([a-z][a-z\\s,.-]{1,60})\\s+(?:are|will be)\\s+(?:considered|eligible|accepted)/i,\n\n    /\\bremote\\s+(?:position\\s+)?(?:within|limited to|restricted to)\\s+([a-z][a-z\\s,.-]{1,60})/i,\n\n    /\\b(?:must|required to|need to)\\s+be\\s+authorized\\s+to\\s+work\\s+in\\s+(?:the\\s+)?([a-z][a-z\\s,.-]{1,60})/i,\n\n    /\\b(?:must|required to|need to)\\s+have\\s+(?:the\\s+)?(?:legal\\s+)?right\\s+to\\s+work\\s+in\\s+(?:the\\s+)?([a-z][a-z\\s,.-]{1,60})/i,\n\n    /\\b(?:work\\s+authorization|employment\\s+authorization)\\s+(?:in|for)\\s+(?:the\\s+)?([a-z][a-z\\s,.-]{1,60})\\s+is\\s+required/i,\n  ];\n\n  for (const pattern of restrictionPatterns) {\n    const match = desc.match(pattern);\n\n    if (match && match[1]) {\n      const restrictedRegion = clean(match[1])\n        .split(/\\b(?:or|unless|except)\\b/i)[0]\n        .replace(/[.,;:]+$/, '')\n        .trim()\n        .toLowerCase();\n\n      // A restriction explicitly referring to Ethiopia\n      // does not make the applicant geographically ineligible.\n      if (\n        restrictedRegion &&\n        !restrictedRegion.includes(homeCountry)\n      ) {\n        return 'likely_ineligible_location';\n      }\n    }\n  }\n\n  // Explicit work-authorization restrictions.\n  const authorizationRestriction =\n    /\\b(?:must be authorized|must have the right|eligible to work)\\s+in\\s+(?:the\\s+)?(?:united states|u\\.s\\.|usa|us|canada|united kingdom|uk|australia)\\b/i;\n\n  if (authorizationRestriction.test(desc)) {\n    return 'likely_ineligible_location';\n  }\n\n  // No sponsorship is not automatically a location restriction.\n  // It becomes a warning when the listing also identifies\n  // a restricted hiring jurisdiction.\n  const noSponsorship =\n    /\\b(?:no|without|unable to provide|will not provide|cannot provide)\\s+(?:visa\\s+)?(?:immigration\\s+)?sponsorship\\b/i\n      .test(desc);\n\n  const restrictedJurisdictionMention =\n    /\\b(?:united states|u\\.s\\.|usa|canada|united kingdom|uk|australia)\\b/i\n      .test(`${loc} ${desc}`);\n\n  if (noSponsorship && restrictedJurisdictionMention) {\n    return 'likely_ineligible_location';\n  }\n\n  // Explicit worldwide / international hiring compatibility.\n  // These patterns refer to applicant eligibility, not simply\n  // the company's international operations.\n  const compatiblePatterns = [\n    /\\b(?:open to|accepting|considering|hiring)\\s+(?:applicants|candidates|employees)\\s+(?:from\\s+)?(?:anywhere|worldwide|globally)\\b/i,\n\n    /\\b(?:applicants|candidates)\\s+(?:from\\s+)?(?:anywhere|worldwide|globally)\\s+(?:may|can|are welcome to)\\s+apply\\b/i,\n\n    /\\b(?:work|work remotely)\\s+from\\s+anywhere\\b/i,\n\n    /\\bworldwide\\s+remote\\b/i,\n\n    /\\bremote\\s+(?:position\\s+)?(?:worldwide|globally)\\b/i,\n\n    /\\b(?:open to|accepting|hiring)\\s+(?:applicants|candidates)\\s+across\\s+africa\\b/i,\n  ];\n\n  const explicitCompatibility =\n    compatiblePatterns.some(pattern => pattern.test(desc));\n\n  const compatibleLocation =\n    /\\b(worldwide|anywhere|global|africa|ethiopia)\\b/i.test(loc);\n\n  if (explicitCompatibility || compatibleLocation) {\n    return 'location_compatible_claimed';\n  }\n\n  return 'location_not_confirmed';\n}\n\n// Focused discovery: primary target career categories.\nconst categoryRules = {\n  automation: [\n    'n8n',\n    'ai automation',\n    'workflow automation',\n    'automation engineer',\n    'automation developer',\n    'automation specialist',\n    'integration engineer',\n    'integration developer',\n    'zapier',\n    'make.com',\n  ],\n\n  ai: [\n    'ai engineer',\n    'ai developer',\n    'applied ai engineer',\n    'ai application engineer',\n    'ai application developer',\n    'llm engineer',\n    'llm developer',\n    'llm application engineer',\n    'llm application developer',\n    'ai agent engineer',\n    'ai agent developer',\n    'machine learning engineer',\n    'ml engineer',\n    'generative ai engineer',\n    'rag engineer',\n    'rag developer',\n  ],\n\n  software: [\n    'software engineer',\n    'software developer',\n    'junior developer',\n    'full stack developer',\n    'fullstack developer',\n    'web developer',\n    'frontend developer',\n    'front-end developer',\n    'backend developer',\n    'application developer',\n    'full stack engineer',\n    'full-stack engineer',\n    'full stack java engineer',\n    'software development engineer',\n  ],\n\n  python_backend: [\n    'python developer',\n    'python engineer',\n    'backend engineer',\n    'python software engineer',\n    'backend software developer',\n    'fastapi',\n    'django',\n    'flask',\n    'rest api developer',\n  ],\n};\n\nfor (const item of input) {\n  const job = item.json ?? {};\n\n  const title = clean(job.position || job.title);\n  const company = clean(job.company);\n  const url = clean(job.url || job.apply_url);\n  const description = clean(job.description);\n\n  // 1. Required data validation.\n  if (!title || !company || !url) {\n    stats.missingRequiredData++;\n    continue;\n  }\n\n  // 2. URL validation.\n  if (!/^https?:\\/\\//i.test(url)) {\n    stats.invalidUrl++;\n    continue;\n  }\n\n  // 3. Exclude clearly senior and management-level titles.\n  const seniorTitle =\n    /\\b(senior|staff|principal|lead|manager|director|head|vp|chief)\\b/i\n      .test(title);\n\n  if (seniorTitle) {\n    stats.seniorTitle++;\n    continue;\n  }\n\n  // 4. Exclude clearly unrelated occupations.\n  const irrelevantRole =\n    /\\b(marketer|marketing|sales|recruiter|account executive|social media|content writer)\\b/i\n      .test(title);\n\n  if (irrelevantRole) {\n    stats.irrelevantRole++;\n    continue;\n  }\n\n  // 5. Duplicate detection within this API response.\n  const id = String(job.id || url);\n\n  if (seen.has(id)) {\n    stats.duplicate++;\n    continue;\n  }\n\n  seen.add(id);\n\n  const tags = Array.isArray(job.tags)\n    ? job.tags.map(clean)\n    : [];\n\n  // 6. Role classification uses title and tags only.\n  const roleEvidence =\n    `${title} ${tags.join(' ')}`.toLowerCase();\n\n  const researchAITitle =\n    /\\b(ai|artificial intelligence|machine learning|ml|llm|generative ai)\\b/i\n      .test(title) &&\n    /\\b(research|researcher|research scientist)\\b/i\n      .test(title);\n\n  const matchedCategories = Object.entries(categoryRules)\n    .filter(([category, terms]) => {\n      if (category === 'ai' && researchAITitle) {\n        return false;\n      }\n\n      return terms.some(term =>\n        containsTerm(roleEvidence, term)\n      );\n    })\n    .map(([category]) => category);\n\n  if (matchedCategories.length === 0) {\n    unrecognizedJobs.push({\n      title,\n      company,\n      tags,\n    });\n\n    stats.unrecognizedCategory++;\n    continue;\n  }\n\n  // 7. Skill matching.\n  const searchable =\n    `${title} ${description} ${tags.join(' ')}`.toLowerCase();\n\n  const matchedSkills = profile.skills.filter(skill =>\n    containsTerm(searchable, skill)\n  );\n\n  // 8. Location eligibility.\n  const location = clean(job.location || 'Not specified');\n\n  const eligibility = detectLocationEligibility(\n    location,\n    description,\n    profile.country\n  );\n\n  const restricted =\n    eligibility === 'likely_ineligible_location';\n\n  const worldwide =\n    eligibility === 'location_compatible_claimed';\n\n  /* 9. Experience requirement analysis.\n   Only treat years as a requirement when they appear in\n   a candidate qualification or hiring requirement context.\n   Ignore company history and employee career-tenure statements.*/\n\n  const experienceSentences = description\n    .split(/(?<=[.!?])\\s+|\\n+/)\n    .map(sentence => clean(sentence))\n    .filter(Boolean);\n\n  const requirementCue =\n    /\\b(required|requirements|must have|minimum|at least|preferred|ideally|nice to have|qualifications|you have|you bring|we are looking for|candidates should|applicants should|experience needed)\\b/i;\n\n  const experienceCue =\n    /\\b(experience|professional experience|relevant experience|work experience|industry experience|years of experience)\\b/i;\n\n  const requirementSentences = experienceSentences.filter(sentence =>\n    requirementCue.test(sentence) &&\n    experienceCue.test(sentence)\n  );\n\n  const requirementText = requirementSentences.join(' ');\n\n  // Junior signals are trusted from the job title.\n  // Description signals count only in a qualification context.\n  const juniorInTitle =\n    /\\b(junior|entry[- ]level|graduate|new grad|associate|intern)\\b/i\n      .test(title);\n\n  const juniorInRequirements =\n    requirementSentences.some(sentence =>\n      /\\b(junior|entry[- ]level|graduate|new grad|intern)\\b/i\n        .test(sentence)\n    );\n\n  const juniorSignal = juniorInTitle || juniorInRequirements;\n\n  // Extract years only from candidate requirement sentences.\n  const yearsRange = requirementText.match(\n    /\\b(\\d+)\\s*(?:-|to)\\s*(\\d+)\\s*years?\\b/i\n  );\n\n  const yearsRequired = requirementText.match(\n    /\\b(?:at least|minimum of|minimum)\\s*(\\d+)\\s*years?\\b/i\n  );\n\n  const yearsPlus = requirementText.match(\n    /\\b(\\d+)\\s*\\+\\s*years?\\b/i\n  );\n\n  const experiencePreferred =\n    /\\b(preferred|ideally|nice to have|desirable)\\b/i\n      .test(requirementText);\n\n  const experienceMandatory =\n    /\\b(required|must have|minimum|at least)\\b/i\n      .test(requirementText);\n\n  let experienceScore = 55;\n  let experienceMatch = 'not_confirmed';\n  let experienceRequirement = 'Not specified';\n\n  if (juniorSignal) {\n    experienceScore = 100;\n    experienceMatch = 'junior_friendly_signal';\n    experienceRequirement = 'Junior or entry-level signal';\n\n  } else if (yearsRange || yearsRequired || yearsPlus) {\n    let minimumYears;\n\n    if (yearsRange) {\n      minimumYears = Number(yearsRange[1]);\n      experienceRequirement =\n        `${yearsRange[1]}-${yearsRange[2]} years`;\n\n    } else if (yearsRequired) {\n      minimumYears = Number(yearsRequired[1]);\n      experienceRequirement =\n        `At least ${minimumYears} years`;\n\n    } else {\n      minimumYears = Number(yearsPlus[1]);\n      experienceRequirement = `${minimumYears}+ years`;\n    }\n\n    if (minimumYears <= 1) {\n      experienceScore = 85;\n      experienceMatch = 'low_experience_requirement';\n\n    } else if (minimumYears <= 2) {\n      experienceScore = 70;\n      experienceMatch = 'moderate_experience_requirement';\n\n    } else if (minimumYears <= 4 && experiencePreferred) {\n      experienceScore = 40;\n      experienceMatch = 'experience_gap_preferred';\n\n    } else if (minimumYears <= 4 && experienceMandatory) {\n      experienceScore = 25;\n      experienceMatch = 'experience_gap_required';\n\n    } else if (minimumYears > 4) {\n      experienceScore = 15;\n      experienceMatch = 'significant_experience_gap';\n\n    } else {\n      experienceScore = 55;\n      experienceMatch = 'experience_requirement_unclear';\n    }\n  }\n\n  // 10. Skill score.\n  const skillScore = Math.min(\n    100,\n    matchedSkills.length * 20\n  );\n\n  // 11. Location score.\n  const locationScore = restricted\n    ? 0\n    : worldwide\n      ? 100\n      : 45;\n\n  // 12. Compensation score.\n  const salaryMin = Number(job.salary_min || 0);\n  const salaryMax = Number(job.salary_max || 0);\n\n  const salaryKnown = salaryMin > 0 || salaryMax > 0;\n\n  const compensationScore = salaryKnown ? 60 : 40;\n\n  // 13. Schedule score.\n  const jobType = clean(\n    job.type || job.job_type || 'Not specified'\n  );\n\n  const scheduleScore =\n    /part.?time|contract|freelance|hourly/i.test(jobType)\n      ? 100\n      : 55;\n\n  // 14. Weighted final score.\n  const score = Math.round(\n    skillScore * 0.40 +\n    experienceScore * 0.20 +\n    locationScore * 0.20 +\n    compensationScore * 0.10 +\n    scheduleScore * 0.10\n  );\n\n  // 15. Normalized output.\n  output.push({\n    json: {\n      source: 'Remote OK',\n      source_id: id,\n\n      title,\n      company,\n      url,\n\n      location,\n      eligibility,\n\n      job_type: jobType,\n\n      salary: salaryKnown\n        ? `${salaryMin} - ${salaryMax}`\n        : 'Not disclosed',\n\n      salary_currency: 'Not confirmed',\n      salary_period: 'Not confirmed',\n\n      publication_date: clean(job.date),\n\n      tags,\n\n      matched_categories: matchedCategories,\n      matched_skills: matchedSkills,\n\n      experience_match: experienceMatch,\n      experience_requirement: experienceRequirement,\n\n      score,\n\n      score_breakdown: {\n        skill_match: skillScore,\n        experience: experienceScore,\n        location: locationScore,\n        compensation: compensationScore,\n        schedule: scheduleScore,\n      },\n\n      description_excerpt: description.slice(0, 1000),\n\n      review_required: true,\n    },\n  });\n}\n\n// 16. Sort highest-scoring opportunities first.\noutput.sort((a, b) => b.json.score - a.json.score);\n\n// 17. Diagnostic statistics.\nstats.accepted = output.length;\n\nconsole.log('FOCUSED DISCOVERY REPORT:', stats);\nconsole.log('UNRECOGNIZED JOBS:', unrecognizedJobs);\n\n// 18. Return job records only.\nreturn output;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "73b6d2f5-5f2d-4730-8b0c-af992de98dcc",
+      "name": "Normalize, Match & Score."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "YOUR_GOOGLE_SHEET_NAME"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Opportunities"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source": "={{ $json.source }}",
+            "source_id": "={{ $json.source_id }}",
+            "title": "={{ $json.title }}",
+            "company": "={{ $json.company }}",
+            "url": "={{ $json.url }}",
+            "location": "={{ $json.location }}",
+            "eligibility": "={{ $json.eligibility }}",
+            "job_type": "={{ $json.job_type }}",
+            "salary": "={{ $json.salary }}",
+            "salary_currency": "={{ $json.salary_currency }}",
+            "salary_period": "={{ $json.salary_period }}",
+            "publication_date": "={{ $json.publication_date }}",
+            "matched_categories": "={{ $json.matched_categories }}",
+            "matched_skills": "={{ $json.matched_skills }}",
+            "experience_match": "={{ $json.experience_match }}",
+            "score": "={{ $json.score }}",
+            "review_required": "={{ $json.review_required }}",
+            "description_excerpt": "={{ $json.description_excerpt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source_id",
+              "displayName": "source_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eligibility",
+              "displayName": "eligibility",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "job_type",
+              "displayName": "job_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "salary",
+              "displayName": "salary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "salary_currency",
+              "displayName": "salary_currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "salary_period",
+              "displayName": "salary_period",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "publication_date",
+              "displayName": "publication_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matched_categories",
+              "displayName": "matched_categories",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matched_skills",
+              "displayName": "matched_skills",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "experience_match",
+              "displayName": "experience_match",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "score",
+              "displayName": "score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "review_required",
+              "displayName": "review_required",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description_excerpt",
+              "displayName": "description_excerpt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1792,
+        0
+      ],
+      "id": "d0c7d117-2c95-4f43-9977-99d16e8b20b1",
+      "name": "Append row in sheet"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=\n{{\n'🚀 NEW JOB OPPORTUNITY\\n\\n' +\n$json.title + ' — ' + $json.company + '\\n\\n' +\n'📊 Match score: ' + $json.score + '/100\\n' +\n'📍 Location: ' + $json.location + '\\n' +\n'🎯 Eligibility: ' +\n(\n  $json.eligibility === 'likely_ineligible_location'\n    ? 'Likely ineligible from Ethiopia'\n    : $json.eligibility === 'location_compatible_claimed'\n      ? 'Source claims compatibility — verify'\n      : 'Unconfirmed — verify with employer'\n) + '\\n' +\n'🧠 Matched skills: ' +\n(\n  Array.isArray($json.matched_skills)\n    ? $json.matched_skills.join(', ')\n    : $json.matched_skills\n) + '\\n' +\n'💰 Salary: ' + $json.salary + '\\n' +\n'📅 Published: ' + $json.publication_date + '\\n\\n' +\n'🔗 Apply: ' + $json.url + '\\n' +\n'Source: ' + $json.source\n}}\n",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2016,
+        0
+      ],
+      "id": "653e7a6c-6127-4113-a05c-9362b5376859",
+      "name": "Send a text message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "d6d0fa4c-02c0-4b90-94b8-004c5f8a6021",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 60,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        704,
+        0
+      ],
+      "id": "93bfd2bb-0d4b-4bb3-9770-f5d83efb72b8",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "YOUR_GOOGLE_SHEET_NAME"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Opportunities"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "source_id",
+              "lookupValue": "={{ $('Normalize, Match & Score.').item.json.source_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1056,
+        0
+      ],
+      "id": "34acecd9-235a-4a9d-9352-140b76ae7c09",
+      "name": "Get row(s) in sheet",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9d5b8973-c475-4475-ac06-151cc988f35b",
+              "leftValue": "={{ $json.duplicate_found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "6d37cfcd-de1e-478a-a693-17a8abf9c1d8",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst job = $('If').item.json;\n\nconst rowNumber = $json.row_number;\n\nconst duplicateFound =\n  rowNumber !== undefined &&\n  rowNumber !== null &&\n  rowNumber !== '';\n\nreturn {\n  json: {\n    ...job,\n    duplicate_found: duplicateFound,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "69b6dd71-3d5d-41c5-8fca-82dae8dcbacd",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize, Match & Score.",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize, Match & Score.": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
